@@ -1,29 +1,135 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { supabase } from "@/lib/supabase";
+import { testSupabaseConnection } from "@/lib/supabase";
 const initialSubscriptions = [
   { id: 1, name: "Netflix", category: "Entertainment", price: 15.99, date: "2026-12-22", color: "bg-red-500" },
   { id: 2, name: "Spotify", category: "Music", price: 10.99, date: "2026-12-25", color: "bg-green-500" },
   { id: 3, name: "ChatGPT", category: "Software", price: 20.00, date: "2026-12-28", color: "bg-gray-800" },
 ];
-
-const transactions = [
-  { name: "Netflix", category: "Entertainment", date: "Dec 18, 2026", amount: "-$15.99" },
-  { name: "Grocery shopping", category: "Food", date: "Dec 17, 2026", amount: "-$42.50" },
-  { name: "Spotify", category: "Music", date: "Dec 15, 2026", amount: "-$10.99" },
-  { name: "Gym membership", category: "Fitness", date: "Dec 12, 2026", amount: "-$35.00" },
+const initialExpenses = [
+  {
+    id: 1,
+    name: "Grocery shopping",
+    category: "Food",
+    amount: 42.50,
+    date: "2026-12-17",
+  },
+  {
+    id: 2,
+    name: "Restaurant",
+    category: "Food",
+    amount: 28.00,
+    date: "2026-12-18",
+  },
+  {
+    id: 3,
+    name: "Bus ticket",
+    category: "Transport",
+    amount: 2.50,
+    date: "2026-12-19",
+  },
 ];
+
+
 
 export default function Home() {
   const [subscriptions, setSubscriptions] = useState(initialSubscriptions);
-const [isFormOpen, setIsFormOpen] = useState(false);
+  const loadSubscriptions = async () => {
+  const { data, error } = await supabase
+    .from("subscriptions")
+    .select("*")
+    .order("renewal_date", { ascending: true });
+
+  if (error) {
+    console.error("Error loading subscriptions:", error.message);
+    return;
+  }
+
+  setSubscriptions(
+    data.map((subscription) => ({
+      id: subscription.id,
+      name: subscription.name,
+      category: subscription.category,
+      price: Number(subscription.price),
+      date: subscription.renewal_date,
+      color: "bg-blue-500",
+    }))
+  );
+};
+  const [expenses, setExpenses] = useState(initialExpenses);
+  const [isFormOpen, setIsFormOpen] = useState(false);
+  const [isExpenseFormOpen, setIsExpenseFormOpen] = useState(false);
+  const [dateRange, setDateRange] = useState<{
+  today: string;
+  nextWeek: string;
+} | null>(null);
+useEffect(() => {
+  const formatDate = (date: Date) => {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+    const day = String(date.getDate()).padStart(2, "0");
+
+    return `${year}-${month}-${day}`;
+  };
+
+  const today = new Date();
+
+  const nextWeek = new Date();
+  nextWeek.setDate(nextWeek.getDate() + 7);
+
+  setDateRange({
+    today: formatDate(today),
+    nextWeek: formatDate(nextWeek),
+  });
+}, []);
+useEffect(() => {
+  testSupabaseConnection();
+}, []);
+useEffect(() => {
+  loadSubscriptions();
+}, []);
+  const totalMonthlySpending = subscriptions.reduce(
+  (total, subscription) => total + subscription.price,
+  0
+);
+const totalExpenses = expenses.reduce(
+  (total, expense) => total + expense.amount,
+  0
+);
+const transactions = [...expenses]
+  .sort((a, b) => b.date.localeCompare(a.date))
+  .map((expense) => ({
+    id: expense.id,
+    name: expense.name,
+    category: expense.category,
+    date: expense.date,
+    amount: `-$${expense.amount.toFixed(2)}`,
+  }));
+const upcomingPayments = dateRange
+  ? subscriptions
+      .filter(
+        (subscription) =>
+          subscription.date >= dateRange.today &&
+          subscription.date <= dateRange.nextWeek
+      )
+      .reduce((total, subscription) => total + subscription.price, 0)
+  : 0;
 const [editingSubscriptionId, setEditingSubscriptionId] = useState<number | null>(null);
+const [editingExpenseId, setEditingExpenseId] = useState<number | null>(null);
 const [newSubscription, setNewSubscription] = useState({
   name: "",
   category: "",
   price: "",
   date: "",
 });
-const handleAddSubscription = (e: React.FormEvent<HTMLFormElement>) => {
+const [newExpense, setNewExpense] = useState({
+  name: "",
+  category: "",
+  amount: "",
+  date: "",
+});
+const handleAddSubscription = async (e: React.FormEvent<HTMLFormElement>) => {
   e.preventDefault();
 
   const updatedItem = {
@@ -34,20 +140,75 @@ const handleAddSubscription = (e: React.FormEvent<HTMLFormElement>) => {
     color: "bg-blue-500",
   };
 
-  if (editingSubscriptionId !== null) {
-    setSubscriptions((currentSubscriptions) =>
-      currentSubscriptions.map((subscription) =>
-        subscription.id === editingSubscriptionId
-          ? { ...subscription, ...updatedItem }
-          : subscription
-      )
-    );
-  } else {
-    setSubscriptions((currentSubscriptions) => [
-      ...currentSubscriptions,
-      { ...updatedItem, id: Date.now() },
-    ]);
+ if (editingSubscriptionId !== null) {
+  const { data, error } = await supabase
+    .from("subscriptions")
+    .update({
+      name: updatedItem.name,
+      category: updatedItem.category,
+      price: updatedItem.price,
+      renewal_date: updatedItem.date,
+    })
+    .eq("id", editingSubscriptionId)
+    .select()
+    .single();
+
+  if (error) {
+    console.error("Error updating subscription:", error.message);
+    return;
   }
+
+  setSubscriptions((currentSubscriptions) =>
+    currentSubscriptions.map((subscription) =>
+      subscription.id === editingSubscriptionId
+        ? {
+            ...subscription,
+            name: data.name,
+            category: data.category,
+            price: Number(data.price),
+            date: data.renewal_date,
+          }
+        : subscription
+    )
+  );
+
+} else {
+  const { data: { user }, error: userError } = await supabase.auth.getUser();
+
+  if (userError || !user) {
+    console.error("User authentication error:", userError?.message);
+    return;
+  }
+
+  const { data, error } = await supabase
+    .from("subscriptions")
+    .insert({
+      name: updatedItem.name,
+      category: updatedItem.category,
+      price: updatedItem.price,
+      renewal_date: updatedItem.date,
+      user_id: user.id,
+    })
+    .select()
+    .single();
+
+  if (error) {
+    console.error("Error saving subscription:", error.message);
+    return;
+  }
+
+  setSubscriptions((currentSubscriptions) => [
+    ...currentSubscriptions,
+    {
+      id: data.id,
+      name: data.name,
+      category: data.category,
+      price: Number(data.price),
+      date: data.renewal_date,
+      color: "bg-blue-500",
+    },
+  ]);
+}
 
   setNewSubscription({
     name: "",
@@ -59,108 +220,210 @@ const handleAddSubscription = (e: React.FormEvent<HTMLFormElement>) => {
   setEditingSubscriptionId(null);
   setIsFormOpen(false);
 };
-  return (
-    <main className="min-h-screen bg-slate-50 text-slate-900 flex">
-{isFormOpen && (
-  <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-    <div className="bg-white rounded-2xl p-8 w-full max-w-md shadow-xl">
 
-      <h2 className="text-2xl font-bold mb-6">
-       {editingSubscriptionId !== null ? "Edit Subscription" : "Add New Subscription"}
-      </h2>
+const handleAddExpense = (e: React.FormEvent<HTMLFormElement>) => {
+  e.preventDefault();
 
-     <form onSubmit={handleAddSubscription} className="space-y-4">
+  const newItem = {
+    id: Date.now(),
+    name: newExpense.name.trim(),
+    category: newExpense.category.trim(),
+    amount: Number(newExpense.amount),
+    date: newExpense.date,
+  };
 
-  <input
-  type="text"
-  placeholder="Subscription name"
-  value={newSubscription.name}
-  onChange={(e) =>
-    setNewSubscription({
-      ...newSubscription,
-      name: e.target.value,
-    })
-  }
-   required
-  className="w-full border rounded-lg p-3"
-/>
+if (editingExpenseId !== null) {
+  setExpenses((currentExpenses) =>
+    currentExpenses.map((expense) =>
+      expense.id === editingExpenseId
+        ? { ...expense, ...newItem }
+        : expense
+    )
+  );
+} else {
+  setExpenses((currentExpenses) => [
+    ...currentExpenses,
+    newItem,
+  ]);
+}
 
-<input
-  type="text"
-  placeholder="Category"
-  value={newSubscription.category}
-  onChange={(e) =>
-    setNewSubscription({
-      ...newSubscription,
-      category: e.target.value,
-    })
-  }
-   required
-  className="w-full border rounded-lg p-3"
-/>
-      
+setNewExpense({
+  name: "",
+  category: "",
+  amount: "",
+  date: "",
+});
 
-<input
-  type="number"
-  placeholder="Price"
-  min="0"
-  step="0.01"
-  value={newSubscription.price}
-  onChange={(e) =>
-    setNewSubscription({
-      ...newSubscription,
-      price: e.target.value,
-    })
-  }
-   required
-  className="w-full border rounded-lg p-3"
-/>
+setEditingExpenseId(null);
+setIsExpenseFormOpen(false);
+};
+ return (
+  <main className="min-h-screen bg-slate-50 text-slate-900 flex">
 
-<input
-  type="date"
-  value={newSubscription.date}
-  onChange={(e) =>
-    setNewSubscription({
-      ...newSubscription,
-      date: e.target.value,
-    })
-  }
-   required
-  className="w-full border rounded-lg p-3"
-/>
+    {/* Subscription modal */}
+    {isFormOpen && (
+      <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+        <div className="bg-white rounded-2xl p-8 w-full max-w-md shadow-xl">
 
-        <div className="flex gap-3">
+          <h2 className="text-2xl font-bold mb-6">
+            {editingSubscriptionId !== null ? "Edit Subscription" : "Add New Subscription"}
+          </h2>
 
-          <button
-            type="button"
-            onClick={() => {
-  setIsFormOpen(false);
-  setEditingSubscriptionId(null);
-  setNewSubscription({
-    name: "",
-    category: "",
-    price: "",
-    date: "",
-  });
-}}
-            className="w-1/2 border rounded-lg p-3"
-          >
-            Cancel
-          </button>
+          <form onSubmit={handleAddSubscription} className="space-y-4">
 
-          <button
-            type="submit"
-            className="w-1/2 bg-blue-600 text-white rounded-lg p-3"
-          >
-            Save
-          </button>
+            <input
+              type="text"
+              placeholder="Subscription name"
+              value={newSubscription.name}
+              onChange={(e) =>
+                setNewSubscription({ ...newSubscription, name: e.target.value })
+              }
+              required
+              className="w-full border rounded-lg p-3"
+            />
 
+            <input
+              type="text"
+              placeholder="Category"
+              value={newSubscription.category}
+              onChange={(e) =>
+                setNewSubscription({ ...newSubscription, category: e.target.value })
+              }
+              required
+              className="w-full border rounded-lg p-3"
+            />
+
+            <input
+              type="number"
+              placeholder="Price"
+              min="0"
+              step="0.01"
+              value={newSubscription.price}
+              onChange={(e) =>
+                setNewSubscription({ ...newSubscription, price: e.target.value })
+              }
+              required
+              className="w-full border rounded-lg p-3"
+            />
+
+            <input
+              type="date"
+              value={newSubscription.date}
+              onChange={(e) =>
+                setNewSubscription({ ...newSubscription, date: e.target.value })
+              }
+              required
+              className="w-full border rounded-lg p-3"
+            />
+
+            <div className="flex gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsFormOpen(false);
+                  setEditingSubscriptionId(null);
+                  setNewSubscription({ name: "", category: "", price: "", date: "" });
+                }}
+                className="w-1/2 border rounded-lg p-3"
+              >
+                Cancel
+              </button>
+
+              <button type="submit" className="w-1/2 bg-blue-600 text-white rounded-lg p-3">
+                Save
+              </button>
+            </div>
+
+          </form>
         </div>
-      </form>
+      </div>
+    )}
 
-    </div>
-  </div>
-)}
+    {/* Expense modal */}
+    {isExpenseFormOpen && (
+      <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+        <div className="bg-white rounded-2xl p-8 w-full max-w-md shadow-xl">
+
+          <h2 className="text-2xl font-bold mb-6">Add New Expense</h2>
+
+          <form onSubmit={handleAddExpense} className="space-y-4">
+
+            <input
+              type="text"
+              placeholder="Expense name"
+              value={newExpense.name}
+              onChange={(e) =>
+                setNewExpense({ ...newExpense, name: e.target.value })
+              }
+              required
+              className="w-full border rounded-xl px-4 py-3"
+            />
+
+            <select
+              value={newExpense.category}
+              onChange={(e) =>
+                setNewExpense({ ...newExpense, category: e.target.value })
+              }
+              required
+              className="w-full border rounded-xl px-4 py-3"
+            >
+              <option value="">Select a category</option>
+              <option value="Food">Food</option>
+              <option value="Transport">Transport</option>
+              <option value="Shopping">Shopping</option>
+              <option value="Entertainment">Entertainment</option>
+              <option value="Bills">Bills</option>
+              <option value="Health">Health</option>
+              <option value="Other">Other</option>
+            </select>
+
+            <input
+              type="number"
+              placeholder="Amount ($)"
+              min="0.01"
+              step="0.01"
+              value={newExpense.amount}
+              onChange={(e) =>
+                setNewExpense({ ...newExpense, amount: e.target.value })
+              }
+              required
+              className="w-full border rounded-xl px-4 py-3"
+            />
+
+            <input
+              type="date"
+              value={newExpense.date}
+              onChange={(e) =>
+                setNewExpense({ ...newExpense, date: e.target.value })
+              }
+              required
+              className="w-full border rounded-xl px-4 py-3"
+            />
+
+            <div className="flex gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsExpenseFormOpen(false);
+                  setNewExpense({ name: "", category: "", amount: "", date: "" });
+                }}
+                className="flex-1 border rounded-xl py-3"
+              >
+                Cancel
+              </button>
+
+              <button
+                type="submit"
+                className="flex-1 bg-green-600 text-white rounded-xl py-3"
+              >
+                Save Expense
+              </button>
+            </div>
+
+          </form>
+        </div>
+      </div>
+    )}  
       {/* Sidebar */}
       <aside className="hidden md:flex w-64 bg-white border-r border-slate-200 p-6 flex-col">
         <h1 className="text-2xl font-bold text-blue-600 mb-10">
@@ -202,6 +465,12 @@ const handleAddSubscription = (e: React.FormEvent<HTMLFormElement>) => {
               Welcome back! Here's your financial overview.
             </p>
           </div>
+<button
+  onClick={() => setIsExpenseFormOpen(true)}
+  className="bg-green-600 hover:bg-green-700 text-white px-5 py-2.5 rounded-xl font-medium transition"
+>
+  + Add Expense
+</button>
 
 <button
   onClick={() => setIsFormOpen(true)}
@@ -214,12 +483,12 @@ const handleAddSubscription = (e: React.FormEvent<HTMLFormElement>) => {
         {/* Statistics */}
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5 mb-8">
 
-          {[
-            { title: "Total expenses", value: "$1,245.80" },
-            { title: "Subscriptions", value: "$104.97" },
-            { title: "Upcoming payments", value: "$46.98" },
-            { title: "Active subscriptions", value: "8" },
-          ].map((item) => (
+{[
+  { title: "Total expenses", value: `$${totalExpenses.toFixed(2)}` },
+  { title: "Subscriptions", value: `$${totalMonthlySpending.toFixed(2)}` },
+  { title: "Upcoming payments", value: `$${upcomingPayments.toFixed(2)}` },
+  { title: "Active subscriptions", value: subscriptions.length.toString() },
+].map((item) => (
             <div key={item.title} className="bg-white p-6 rounded-2xl border border-slate-200">
               <p className="text-sm text-slate-500">{item.title}</p>
               <h3 className="text-2xl font-bold mt-3">{item.value}</h3>
@@ -275,13 +544,23 @@ const handleAddSubscription = (e: React.FormEvent<HTMLFormElement>) => {
   Edit
 </button>
   <button
-    onClick={() =>
-      setSubscriptions((currentSubscriptions) =>
-        currentSubscriptions.filter(
-          (subscription) => subscription.id !== item.id
-        )
-      )
-    }
+onClick={async () => {
+  const { error } = await supabase
+    .from("subscriptions")
+    .delete()
+    .eq("id", item.id);
+
+  if (error) {
+    console.error("Error deleting subscription:", error.message);
+    return;
+  }
+
+  setSubscriptions((currentSubscriptions) =>
+    currentSubscriptions.filter(
+      (subscription) => subscription.id !== item.id
+    )
+  );
+}}
     className="text-red-500 hover:text-red-700 text-sm font-medium"
   >
     Delete
@@ -325,6 +604,75 @@ const handleAddSubscription = (e: React.FormEvent<HTMLFormElement>) => {
           </div>
         </div>
 
+{/* All Expenses */}
+<div className="bg-white rounded-2xl border border-slate-200 p-6 mt-6">
+
+  <h3 className="font-bold text-lg mb-6">All Expenses</h3>
+
+  <div className="space-y-4">
+
+    {expenses.length === 0 ? (
+      <p className="text-slate-500 text-sm">
+        No expenses added yet.
+      </p>
+    ) : (
+      [...expenses]
+  .sort((a, b) => b.date.localeCompare(a.date))
+  .map((expense) => (
+        <div
+          key={expense.id}
+          className="flex items-center justify-between border-b border-slate-100 pb-4 last:border-0"
+        >
+          <div>
+            <p className="font-semibold">{expense.name}</p>
+            <p className="text-sm text-slate-500">
+              {expense.category} · {expense.date}
+            </p>
+          </div>
+
+<div className="flex items-center gap-4">
+
+  <p className="font-semibold text-slate-900">
+    ${expense.amount.toFixed(2)}
+  </p>
+
+  <button
+    type="button"
+    onClick={() => {
+      setEditingExpenseId(expense.id);
+      setNewExpense({
+        name: expense.name,
+        category: expense.category,
+        amount: expense.amount.toString(),
+        date: expense.date,
+      });
+      setIsExpenseFormOpen(true);
+    }}
+    className="text-blue-500 hover:text-blue-700 text-sm font-medium"
+  >
+    Edit
+  </button>
+
+  <button
+    type="button"
+    onClick={() =>
+      setExpenses((currentExpenses) =>
+        currentExpenses.filter((item) => item.id !== expense.id)
+      )
+    }
+    className="text-red-500 hover:text-red-700 text-sm font-medium"
+  >
+    Delete
+  </button>
+
+</div>
+        </div>
+      ))
+    )}
+
+  </div>
+</div>
+
         {/* Recent transactions */}
         <div className="bg-white rounded-2xl border border-slate-200 p-6 mt-6">
           <h3 className="font-bold text-lg mb-6">Recent transactions</h3>
@@ -342,7 +690,7 @@ const handleAddSubscription = (e: React.FormEvent<HTMLFormElement>) => {
 
               <tbody>
                 {transactions.map((item) => (
-                  <tr key={item.name} className="border-b last:border-0">
+                  <tr key={item.id} className="border-b last:border-0">
                     <td className="py-4 font-medium">{item.name}</td>
                     <td className="py-4 text-slate-500">{item.category}</td>
                     <td className="py-4 text-slate-500">{item.date}</td>
