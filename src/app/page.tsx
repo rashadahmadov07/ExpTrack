@@ -1,7 +1,8 @@
 "use client";
 import { useEffect, useState } from "react";
-import { supabase } from "@/lib/supabase";
-import { testSupabaseConnection } from "@/lib/supabase";
+import { createClient } from "@/lib/supabase/client";
+import { useRouter } from "next/navigation";
+
 const initialSubscriptions = [
   { id: 1, name: "Netflix", category: "Entertainment", price: 15.99, date: "2026-12-22", color: "bg-red-500" },
   { id: 2, name: "Spotify", category: "Music", price: 10.99, date: "2026-12-25", color: "bg-green-500" },
@@ -34,6 +35,9 @@ const initialExpenses = [
 
 
 export default function Home() {
+  const supabase = createClient();
+  const router = useRouter();
+
   const [subscriptions, setSubscriptions] = useState(initialSubscriptions);
   const loadSubscriptions = async () => {
   const { data, error } = await supabase
@@ -54,6 +58,73 @@ export default function Home() {
       price: Number(subscription.price),
       date: subscription.renewal_date,
       color: "bg-blue-500",
+    }))
+  );
+};
+
+const loadExpenses = async () => {
+  // Get the currently logged-in user
+  const { data: { user }, error: userError } =
+    await supabase.auth.getUser();
+
+  if (userError || !user) {
+    console.error("User authentication error:", userError?.message);
+    return;
+  }
+
+  // Load expenses belonging to this user
+  const { data, error } = await supabase
+    .from("expenses")
+    .select("*")
+    .order("expense_date", { ascending: false });
+
+  if (error) {
+    console.error("Error loading expenses:", error.message);
+    return;
+  }
+
+  // If the database is empty, save our three sample expenses
+  if (data.length === 0) {
+    const { data: insertedExpenses, error: insertError } =
+      await supabase
+        .from("expenses")
+        .insert(
+          initialExpenses.map((expense) => ({
+            name: expense.name,
+            category: expense.category,
+            amount: expense.amount,
+            expense_date: expense.date,
+            user_id: user.id,
+          }))
+        )
+        .select();
+
+    if (insertError) {
+      console.error("Error saving sample expenses:", insertError.message);
+      return;
+    }
+
+    setExpenses(
+      insertedExpenses.map((expense) => ({
+        id: expense.id,
+        name: expense.name,
+        category: expense.category,
+        amount: Number(expense.amount),
+        date: expense.expense_date,
+      }))
+    );
+
+    return;
+  }
+
+  // Display existing database expenses
+  setExpenses(
+    data.map((expense) => ({
+      id: expense.id,
+      name: expense.name,
+      category: expense.category,
+      amount: Number(expense.amount),
+      date: expense.expense_date,
     }))
   );
 };
@@ -83,11 +154,13 @@ useEffect(() => {
     nextWeek: formatDate(nextWeek),
   });
 }, []);
-useEffect(() => {
-  testSupabaseConnection();
-}, []);
+
 useEffect(() => {
   loadSubscriptions();
+}, []);
+
+useEffect(() => {
+  loadExpenses();
 }, []);
   const totalMonthlySpending = subscriptions.reduce(
   (total, subscription) => total + subscription.price,
@@ -221,42 +294,100 @@ const handleAddSubscription = async (e: React.FormEvent<HTMLFormElement>) => {
   setIsFormOpen(false);
 };
 
-const handleAddExpense = (e: React.FormEvent<HTMLFormElement>) => {
+
+const handleAddExpense = async (e: React.FormEvent<HTMLFormElement>) => {
   e.preventDefault();
 
-  const newItem = {
-    id: Date.now(),
+  const { data: { user }, error: userError } =
+    await supabase.auth.getUser();
+
+  if (userError || !user) {
+    console.error("User authentication error:", userError?.message);
+    return;
+  }
+
+  const updatedItem = {
     name: newExpense.name.trim(),
     category: newExpense.category.trim(),
     amount: Number(newExpense.amount),
     date: newExpense.date,
   };
 
-if (editingExpenseId !== null) {
-  setExpenses((currentExpenses) =>
-    currentExpenses.map((expense) =>
-      expense.id === editingExpenseId
-        ? { ...expense, ...newItem }
-        : expense
-    )
-  );
-} else {
-  setExpenses((currentExpenses) => [
-    ...currentExpenses,
-    newItem,
-  ]);
-}
+  if (editingExpenseId !== null) {
+    // Update an existing expense in Supabase
+    const { data, error } = await supabase
+      .from("expenses")
+      .update({
+        name: updatedItem.name,
+        category: updatedItem.category,
+        amount: updatedItem.amount,
+        expense_date: updatedItem.date,
+      })
+      .eq("id", editingExpenseId)
+      .eq("user_id", user.id)
+      .select()
+      .single();
 
-setNewExpense({
-  name: "",
-  category: "",
-  amount: "",
-  date: "",
-});
+    if (error) {
+      console.error("Error updating expense:", error.message);
+      return;
+    }
 
-setEditingExpenseId(null);
-setIsExpenseFormOpen(false);
+    setExpenses((currentExpenses) =>
+      currentExpenses.map((expense) =>
+        expense.id === editingExpenseId
+          ? {
+              ...expense,
+              name: data.name,
+              category: data.category,
+              amount: Number(data.amount),
+              date: data.expense_date,
+            }
+          : expense
+      )
+    );
+  } else {
+    // Insert a new expense into Supabase
+    const { data, error } = await supabase
+      .from("expenses")
+      .insert({
+        name: updatedItem.name,
+        category: updatedItem.category,
+        amount: updatedItem.amount,
+        expense_date: updatedItem.date,
+        user_id: user.id,
+      })
+      .select()
+      .single();
+
+    if (error) {
+      console.error("Error saving expense:", error.message);
+      return;
+    }
+
+    setExpenses((currentExpenses) => [
+      ...currentExpenses,
+      {
+        id: data.id,
+        name: data.name,
+        category: data.category,
+        amount: Number(data.amount),
+        date: data.expense_date,
+      },
+    ]);
+  }
+
+  setNewExpense({
+    name: "",
+    category: "",
+    amount: "",
+    date: "",
+  });
+
+  setEditingExpenseId(null);
+  setIsExpenseFormOpen(false);
 };
+
  return (
   <main className="min-h-screen bg-slate-50 text-slate-900 flex">
 
@@ -478,6 +609,25 @@ setIsExpenseFormOpen(false);
 >
   + Add subscription
 </button>
+
+{/* Logout button */}
+<button
+  onClick={async () => {
+    const { error } = await supabase.auth.signOut();
+
+    if (error) {
+      console.error("Logout error:", error.message);
+      return;
+    }
+
+    router.replace("/login");
+    router.refresh();
+  }}
+  className="bg-red-600 hover:bg-red-700 text-white px-5 py-3 rounded-xl"
+>
+  Logout
+</button>
+
         </header>
 
         {/* Statistics */}
@@ -653,17 +803,29 @@ onClick={async () => {
     Edit
   </button>
 
-  <button
-    type="button"
-    onClick={() =>
-      setExpenses((currentExpenses) =>
-        currentExpenses.filter((item) => item.id !== expense.id)
-      )
+ 
+<button
+  type="button"
+  onClick={async () => {
+    const { error } = await supabase
+      .from("expenses")
+      .delete()
+      .eq("id", expense.id);
+
+    if (error) {
+      console.error("Error deleting expense:", error.message);
+      return;
     }
-    className="text-red-500 hover:text-red-700 text-sm font-medium"
-  >
-    Delete
-  </button>
+
+    setExpenses((currentExpenses) =>
+      currentExpenses.filter((item) => item.id !== expense.id)
+    );
+  }}
+  className="text-red-500 hover:text-red-700 text-sm font-medium"
+>
+  Delete
+</button>
+
 
 </div>
         </div>

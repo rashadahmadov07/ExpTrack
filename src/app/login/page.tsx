@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { supabase } from "@/lib/supabase";
+import { createClient } from "@/lib/supabase/client";
 
 export default function LoginPage() {
+  const supabase = createClient();
   const router = useRouter();
 
   const [email, setEmail] = useState("");
@@ -22,14 +23,17 @@ export default function LoginPage() {
       password,
     });
 
+    console.log("Login request completed");
+
     if (error) {
       setError(error.message);
       setLoading(false);
       return;
     }
 
-    router.push("/");
-    router.refresh();
+    console.log("Redirecting to dashboard");
+
+    window.location.href = "/";
   };
 
   return (
