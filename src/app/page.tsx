@@ -3,47 +3,42 @@ import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useRouter } from "next/navigation";
 
-const initialSubscriptions = [
-  { id: 1, name: "Netflix", category: "Entertainment", price: 15.99, date: "2026-12-22", color: "bg-red-500" },
-  { id: 2, name: "Spotify", category: "Music", price: 10.99, date: "2026-12-25", color: "bg-green-500" },
-  { id: 3, name: "ChatGPT", category: "Software", price: 20.00, date: "2026-12-28", color: "bg-gray-800" },
-];
-const initialExpenses = [
-  {
-    id: 1,
-    name: "Grocery shopping",
-    category: "Food",
-    amount: 42.50,
-    date: "2026-12-17",
-  },
-  {
-    id: 2,
-    name: "Restaurant",
-    category: "Food",
-    amount: 28.00,
-    date: "2026-12-18",
-  },
-  {
-    id: 3,
-    name: "Bus ticket",
-    category: "Transport",
-    amount: 2.50,
-    date: "2026-12-19",
-  },
-];
-
-
 
 export default function Home() {
   const supabase = createClient();
   const router = useRouter();
 
-  const [subscriptions, setSubscriptions] = useState(initialSubscriptions);
+ const [subscriptions, setSubscriptions] = useState<{
+  id: number;
+  name: string;
+  category: string;
+  price: number;
+  date: string;
+  color: string;
+}[]>([]);
+
+  const [expenses, setExpenses] = useState<{
+  id: number;
+  name: string;
+  category: string;
+  amount: number;
+  date: string;
+}[]>([]);
   const loadSubscriptions = async () => {
-  const { data, error } = await supabase
-    .from("subscriptions")
-    .select("*")
-    .order("renewal_date", { ascending: true });
+    const { data: { user }, error: userError } =
+  await supabase.auth.getUser();
+
+if (userError || !user) {
+  console.error("User authentication error:", userError?.message);
+  return;
+}
+
+const { data, error } = await supabase
+  .from("subscriptions")
+  .select("*")
+  .eq("user_id", user.id)
+  .order("renewal_date", { ascending: true });
+  
 
   if (error) {
     console.error("Error loading subscriptions:", error.message);
@@ -74,48 +69,17 @@ const loadExpenses = async () => {
 
   // Load expenses belonging to this user
   const { data, error } = await supabase
-    .from("expenses")
-    .select("*")
-    .order("expense_date", { ascending: false });
+  .from("expenses")
+  .select("*")
+  .eq("user_id", user.id)
+  .order("expense_date", { ascending: false });
 
   if (error) {
     console.error("Error loading expenses:", error.message);
     return;
   }
 
-  // If the database is empty, save our three sample expenses
-  if (data.length === 0) {
-    const { data: insertedExpenses, error: insertError } =
-      await supabase
-        .from("expenses")
-        .insert(
-          initialExpenses.map((expense) => ({
-            name: expense.name,
-            category: expense.category,
-            amount: expense.amount,
-            expense_date: expense.date,
-            user_id: user.id,
-          }))
-        )
-        .select();
 
-    if (insertError) {
-      console.error("Error saving sample expenses:", insertError.message);
-      return;
-    }
-
-    setExpenses(
-      insertedExpenses.map((expense) => ({
-        id: expense.id,
-        name: expense.name,
-        category: expense.category,
-        amount: Number(expense.amount),
-        date: expense.expense_date,
-      }))
-    );
-
-    return;
-  }
 
   // Display existing database expenses
   setExpenses(
@@ -128,7 +92,7 @@ const loadExpenses = async () => {
     }))
   );
 };
-  const [expenses, setExpenses] = useState(initialExpenses);
+  
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [isExpenseFormOpen, setIsExpenseFormOpen] = useState(false);
   const [dateRange, setDateRange] = useState<{
@@ -214,6 +178,14 @@ const handleAddSubscription = async (e: React.FormEvent<HTMLFormElement>) => {
   };
 
  if (editingSubscriptionId !== null) {
+  const { data: { user }, error: userError } =
+  await supabase.auth.getUser();
+
+if (userError || !user) {
+  console.error("User authentication error:", userError?.message);
+  return;
+}
+
   const { data, error } = await supabase
     .from("subscriptions")
     .update({
@@ -222,10 +194,10 @@ const handleAddSubscription = async (e: React.FormEvent<HTMLFormElement>) => {
       price: updatedItem.price,
       renewal_date: updatedItem.date,
     })
-    .eq("id", editingSubscriptionId)
-    .select()
-    .single();
-
+  .eq("id", editingSubscriptionId)
+  .eq("user_id", user.id)
+  .select()
+  .single();
   if (error) {
     console.error("Error updating subscription:", error.message);
     return;
@@ -695,10 +667,19 @@ const handleAddExpense = async (e: React.FormEvent<HTMLFormElement>) => {
 </button>
   <button
 onClick={async () => {
+  const { data: { user }, error: userError } =
+    await supabase.auth.getUser();
+
+  if (userError || !user) {
+    console.error("User authentication error:", userError?.message);
+    return;
+  }
+
   const { error } = await supabase
     .from("subscriptions")
     .delete()
-    .eq("id", item.id);
+    .eq("id", item.id)
+    .eq("user_id", user.id);
 
   if (error) {
     console.error("Error deleting subscription:", error.message);
@@ -806,21 +787,30 @@ onClick={async () => {
  
 <button
   type="button"
-  onClick={async () => {
-    const { error } = await supabase
-      .from("expenses")
-      .delete()
-      .eq("id", expense.id);
+onClick={async () => {
+  const { data: { user }, error: userError } =
+    await supabase.auth.getUser();
 
-    if (error) {
-      console.error("Error deleting expense:", error.message);
-      return;
-    }
+  if (userError || !user) {
+    console.error("User authentication error:", userError?.message);
+    return;
+  }
 
-    setExpenses((currentExpenses) =>
-      currentExpenses.filter((item) => item.id !== expense.id)
-    );
-  }}
+  const { error } = await supabase
+    .from("expenses")
+    .delete()
+    .eq("id", expense.id)
+    .eq("user_id", user.id);
+
+  if (error) {
+    console.error("Error deleting expense:", error.message);
+    return;
+  }
+
+  setExpenses((currentExpenses) =>
+    currentExpenses.filter((item) => item.id !== expense.id)
+  );
+}}
   className="text-red-500 hover:text-red-700 text-sm font-medium"
 >
   Delete
