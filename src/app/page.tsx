@@ -1,29 +1,29 @@
 "use client";
 import { useEffect, useState } from "react";
+import Sidebar from "@/components/layout/Sidebar";
+console.log("Sidebar component:", Sidebar);
+console.log("Sidebar default export:", Sidebar.default);
 import { createClient } from "@/lib/supabase/client";
 import { useRouter } from "next/navigation";
+import {
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+} from "recharts";
+import type { Subscription, Expense, DateRange } from "@/types/finance";
 
 
 export default function Home() {
   const supabase = createClient();
   const router = useRouter();
 
- const [subscriptions, setSubscriptions] = useState<{
-  id: number;
-  name: string;
-  category: string;
-  price: number;
-  date: string;
-  color: string;
-}[]>([]);
+ const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
 
-  const [expenses, setExpenses] = useState<{
-  id: number;
-  name: string;
-  category: string;
-  amount: number;
-  date: string;
-}[]>([]);
+  const [expenses, setExpenses] = useState<Expense[]>([]);
   const loadSubscriptions = async () => {
     const { data: { user }, error: userError } =
   await supabase.auth.getUser();
@@ -52,6 +52,7 @@ const { data, error } = await supabase
       category: subscription.category,
       price: Number(subscription.price),
       date: subscription.renewal_date,
+      billingFrequency: subscription.billing_frequency,
       color: "bg-blue-500",
     }))
   );
@@ -95,10 +96,7 @@ const loadExpenses = async () => {
   
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [isExpenseFormOpen, setIsExpenseFormOpen] = useState(false);
-  const [dateRange, setDateRange] = useState<{
-  today: string;
-  nextWeek: string;
-} | null>(null);
+  const [dateRange, setDateRange] = useState<DateRange | null>(null);
 useEffect(() => {
   const formatDate = (date: Date) => {
     const year = date.getFullYear();
@@ -126,14 +124,117 @@ useEffect(() => {
 useEffect(() => {
   loadExpenses();
 }, []);
+
   const totalMonthlySpending = subscriptions.reduce(
-  (total, subscription) => total + subscription.price,
+  (total, subscription) => {
+    const monthlyPrice =
+      subscription.billingFrequency === "yearly"
+        ? subscription.price / 12
+        : subscription.billingFrequency === "quarterly"
+        ? subscription.price / 3
+        : subscription.price;
+
+    return total + monthlyPrice;
+  },
   0
 );
+
 const totalExpenses = expenses.reduce(
   (total, expense) => total + expense.amount,
   0
 );
+
+const [currentMonth, setCurrentMonth] = useState("");
+
+useEffect(() => {
+  const today = new Date();
+
+  setCurrentMonth(
+    `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}`
+  );
+}, []);
+
+const monthlyExpenses = expenses
+  .filter((expense) => expense.date.startsWith(currentMonth))
+  .reduce((total, expense) => total + expense.amount, 0);
+
+const totalMonthlyExpenses = monthlyExpenses + totalMonthlySpending;
+
+const spendingItems = [
+  ...expenses
+    .filter((expense) => expense.date.startsWith(currentMonth))
+    .map((expense) => ({
+      category: expense.category,
+      amount: expense.amount,
+    })),
+
+  ...subscriptions.map((subscription) => ({
+    category: subscription.category,
+    amount:
+      subscription.billingFrequency === "yearly"
+        ? subscription.price / 12
+        : subscription.billingFrequency === "quarterly"
+        ? subscription.price / 3
+        : subscription.price,
+  })),
+];
+
+const categoryBreakdown = spendingItems.reduce(
+  (result, item) => {
+    result[item.category] = (result[item.category] || 0) + item.amount;
+    return result;
+  },
+  {} as Record<string, number>
+);
+
+const monthlySpendingData = Array.from({ length: 6 }, (_, index) => {
+  if (!currentMonth) {
+  return {
+    month: "",
+    expenses: 0,
+    subscriptions: 0,
+    total: 0,
+  };
+}
+
+const [year, month] = currentMonth.split("-").map(Number);
+const date = new Date(year, month - 1, 1);
+date.setMonth(date.getMonth() - (5 - index));
+
+  const monthKey = `${date.getFullYear()}-${String(
+    date.getMonth() + 1
+  ).padStart(2, "0")}`;
+
+  const monthName = date.toLocaleString("en-US", {
+    month: "short",
+  });
+
+  const expenseTotal = expenses
+    .filter((expense) => expense.date.startsWith(monthKey))
+    .reduce((total, expense) => total + expense.amount, 0);
+
+  const subscriptionTotal = totalMonthlySpending;
+
+  return {
+    month: monthName,
+    expenses: expenseTotal,
+    subscriptions: subscriptionTotal,
+    total: expenseTotal + subscriptionTotal,
+  };
+});
+
+const categoryPercentages = Object.entries(categoryBreakdown)
+  .map(([name, amount]) => ({
+    name,
+    amount,
+    percentage:
+      totalMonthlyExpenses > 0
+        ? (amount / totalMonthlyExpenses) * 100
+        : 0,
+  }))
+  .sort((a, b) => b.amount - a.amount);
+
+
 const transactions = [...expenses]
   .sort((a, b) => b.date.localeCompare(a.date))
   .map((expense) => ({
@@ -159,6 +260,7 @@ const [newSubscription, setNewSubscription] = useState({
   category: "",
   price: "",
   date: "",
+  billingFrequency: "monthly",
 });
 const [newExpense, setNewExpense] = useState({
   name: "",
@@ -169,13 +271,14 @@ const [newExpense, setNewExpense] = useState({
 const handleAddSubscription = async (e: React.FormEvent<HTMLFormElement>) => {
   e.preventDefault();
 
-  const updatedItem = {
-    name: newSubscription.name.trim(),
-    category: newSubscription.category.trim(),
-    price: Number(newSubscription.price),
-    date: newSubscription.date,
-    color: "bg-blue-500",
-  };
+const updatedItem = {
+  name: newSubscription.name.trim(),
+  category: newSubscription.category.trim(),
+  price: Number(newSubscription.price),
+  date: newSubscription.date,
+  billingFrequency: newSubscription.billingFrequency,
+  color: "bg-blue-500",
+};
 
  if (editingSubscriptionId !== null) {
   const { data: { user }, error: userError } =
@@ -193,6 +296,7 @@ if (userError || !user) {
       category: updatedItem.category,
       price: updatedItem.price,
       renewal_date: updatedItem.date,
+      billing_frequency: updatedItem.billingFrequency,
     })
   .eq("id", editingSubscriptionId)
   .eq("user_id", user.id)
@@ -212,6 +316,7 @@ if (userError || !user) {
             category: data.category,
             price: Number(data.price),
             date: data.renewal_date,
+            billingFrequency: data.billing_frequency,
           }
         : subscription
     )
@@ -232,6 +337,7 @@ if (userError || !user) {
       category: updatedItem.category,
       price: updatedItem.price,
       renewal_date: updatedItem.date,
+      billing_frequency: updatedItem.billingFrequency,
       user_id: user.id,
     })
     .select()
@@ -250,6 +356,7 @@ if (userError || !user) {
       category: data.category,
       price: Number(data.price),
       date: data.renewal_date,
+      billingFrequency: data.billing_frequency,
       color: "bg-blue-500",
     },
   ]);
@@ -260,6 +367,7 @@ if (userError || !user) {
     category: "",
     price: "",
     date: "",
+    billingFrequency: "monthly",
   });
 
   setEditingSubscriptionId(null);
@@ -396,6 +504,22 @@ const handleAddExpense = async (e: React.FormEvent<HTMLFormElement>) => {
               className="w-full border rounded-lg p-3"
             />
 
+            <select
+  value={newSubscription.billingFrequency}
+  onChange={(e) =>
+    setNewSubscription({
+      ...newSubscription,
+      billingFrequency: e.target.value,
+    })
+  }
+  required
+  className="w-full border rounded-lg p-3"
+>
+  <option value="monthly">Monthly</option>
+  <option value="quarterly">Quarterly</option>
+  <option value="yearly">Yearly</option>
+</select>
+
             <input
               type="number"
               placeholder="Price"
@@ -425,7 +549,13 @@ const handleAddExpense = async (e: React.FormEvent<HTMLFormElement>) => {
                 onClick={() => {
                   setIsFormOpen(false);
                   setEditingSubscriptionId(null);
-                  setNewSubscription({ name: "", category: "", price: "", date: "" });
+                  setNewSubscription({
+  name: "",
+  category: "",
+  price: "",
+  date: "",
+  billingFrequency: "monthly",
+});
                 }}
                 className="w-1/2 border rounded-lg p-3"
               >
@@ -527,35 +657,9 @@ const handleAddExpense = async (e: React.FormEvent<HTMLFormElement>) => {
         </div>
       </div>
     )}  
-      {/* Sidebar */}
-      <aside className="hidden md:flex w-64 bg-white border-r border-slate-200 p-6 flex-col">
-        <h1 className="text-2xl font-bold text-blue-600 mb-10">
-          ExpTrack.
-        </h1>
-
-        <p className="text-xs font-semibold text-slate-400 mb-4">
-          MENU
-        </p>
-
-        <nav className="space-y-2">
-          {["Dashboard", "Subscriptions", "Transactions", "Analytics", "Settings"].map((item, index) => (
-            <div
-              key={item}
-              className={`p-3 rounded-lg cursor-pointer ${
-                index === 0
-                  ? "bg-blue-50 text-blue-600 font-semibold"
-                  : "text-slate-500 hover:bg-slate-50"
-              }`}
-            >
-              {item}
-            </div>
-          ))}
-        </nav>
-
-        <div className="mt-auto text-xs text-slate-400">
-          ExpTrack © 2026
-        </div>
-      </aside>
+      
+{/* Sidebar */}
+<Sidebar />
 
       {/* Main content */}
       <section className="flex-1 p-6 md:p-10">
@@ -653,11 +757,12 @@ const handleAddExpense = async (e: React.FormEvent<HTMLFormElement>) => {
     setEditingSubscriptionId(item.id);
 
     setNewSubscription({
-      name: item.name,
-      category: item.category,
-      price: String(item.price),
-      date: item.date,
-    });
+  name: item.name,
+  category: item.category,
+  price: String(item.price),
+  date: item.date,
+  billingFrequency: item.billingFrequency,
+});
 
     setIsFormOpen(true);
   }}
@@ -707,26 +812,30 @@ onClick={async () => {
           <div className="bg-white rounded-2xl border border-slate-200 p-6">
             <h3 className="font-bold text-lg mb-6">Spending summary</h3>
 
-            <p className="text-sm text-slate-500">This month</p>
-            <h2 className="text-3xl font-bold mt-2">$1,245.80</h2>
+            <p className="text-sm text-slate-500">
+  Monthly Spending Estimate
+</p>
+
+<h2 className="text-3xl font-bold mt-2">
+  ${totalMonthlyExpenses.toFixed(2)}
+</h2>
 
             <div className="mt-8 space-y-5">
-              {[
-                { name: "Housing", value: "45%", width: "45%", color: "bg-blue-500" },
-                { name: "Food", value: "25%", width: "25%", color: "bg-green-500" },
-                { name: "Subscriptions", value: "15%", width: "15%", color: "bg-purple-500" },
-                { name: "Other", value: "15%", width: "15%", color: "bg-orange-500" },
-              ].map((item) => (
+              {categoryPercentages.map((item, index) => (
                 <div key={item.name}>
                   <div className="flex justify-between text-sm mb-2">
-                    <span>{item.name}</span>
-                    <span className="font-semibold">{item.value}</span>
-                  </div>
+  <span>{item.name}</span>
+  <span className="font-semibold">
+  ${item.amount.toFixed(2)} · {item.percentage.toFixed(1)}%
+</span>
+</div>
 
                   <div className="h-2 bg-slate-100 rounded-full">
                     <div
-                      className={`h-2 rounded-full ${item.color}`}
-                      style={{ width: item.width }}
+                     className={`h-2 rounded-full ${
+  ["bg-blue-500", "bg-green-500", "bg-purple-500", "bg-orange-500"][index % 4]
+}`}
+                      style={{ width: `${item.percentage}%` }}
                     />
                   </div>
                 </div>
@@ -734,6 +843,46 @@ onClick={async () => {
             </div>
           </div>
         </div>
+
+{/* Monthly Spending Trends */}
+<div className="bg-white rounded-2xl border border-slate-200 p-6 mt-6">
+
+  <h3 className="font-bold text-lg mb-2">
+    Monthly Spending Trends
+  </h3>
+
+  <p className="text-sm text-slate-500 mb-6">
+    Everyday expenses and estimated subscription costs
+  </p>
+
+  <div className="w-full h-80">
+    <ResponsiveContainer width="100%" height="100%">
+      <BarChart data={monthlySpendingData}>
+        <CartesianGrid strokeDasharray="3 3" />
+        <XAxis dataKey="month" />
+        <YAxis />
+        <Tooltip
+          formatter={(value) =>
+            `$${Number(value).toFixed(2)}`
+          }
+        />
+        <Bar
+          dataKey="expenses"
+          stackId="spending"
+          fill="#3B82F6"
+          name="Everyday expenses"
+        />
+        <Bar
+          dataKey="subscriptions"
+          stackId="spending"
+          fill="#8B5CF6"
+          name="Subscriptions (estimated)"
+        />
+      </BarChart>
+    </ResponsiveContainer>
+  </div>
+
+</div>
 
 {/* All Expenses */}
 <div className="bg-white rounded-2xl border border-slate-200 p-6 mt-6">
